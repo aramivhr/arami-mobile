@@ -122,15 +122,15 @@ describe("phone alerts from mobile-push-dispatch", () => {
       expect(i.template_id).toBe("tpl");
     }
 
-    // Guest messages: a notification and one email for each guest message from the last 2 hours seen the first time,
-    // none for ones already notified, our own replies, or old threads.
+    // Guest messages: a notification for each guest message from the last 2 hours seen the first time,
+    // none for ones already notified, our own replies, or old threads. No emails (website #118).
     const fresh = s.threads.filter((t) => {
       const lm: any = t.attributes.last_message;
       if (!lm || (typeof lm === "object" && lm.sender !== "guest")) return false;
       if (Date.parse(t.attributes.last_message_received_at) < s.now - 2 * 3600_000) return false;
       return !s.alreadyNotified.includes(`msg:${t.id}:${t.attributes.last_message_received_at}`);
     });
-    expect(emails.length).toBe(fresh.length);
+    expect(emails).toEqual([]);
     const msgKeys = db.tables.notifications.filter((n) => n.kind === "message").map((n) => n.dedupe_key);
     expect(new Set(msgKeys).size).toBe(msgKeys.length);
     for (const t of fresh) {
@@ -139,7 +139,6 @@ describe("phone alerts from mobile-push-dispatch", () => {
       // and every admin with alerts on gets it on the phone (checked against expected below)
       expect(Date.parse(n!.created_at)).toBeGreaterThanOrEqual(s.now - 24 * 3600_000);
     }
-    for (const e of emails) expect(e[2].idempotencyKey).toMatch(/^guest-message-msg:/);
 
     // Who should get what, computed independently from the rules Gevorg set.
     const recipients = s.users.filter((u) => u.roles.includes("admin") || u.roles.includes("super_admin"));
