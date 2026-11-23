@@ -10,6 +10,7 @@ import {
   CONTACT,
   PURPOSE_LABEL,
   buildBuildingEmail,
+  buildingEmailTo,
   isStayPurpose,
   missingFields,
   newRequestId,
@@ -30,10 +31,7 @@ type Photo = { uri: string; width: number; height: number };
 const MAX_PHOTOS = 10;
 const PURPOSE_OPTIONS = BUILDING_EMAIL_PURPOSES.map((p) => ({ value: p, label: PURPOSE_LABEL[p] }));
 
-/** The address the website sends to: the unit's own building email, else the building's. */
-export function buildingEmailTo(apartment?: Apartment | null, building?: Building | null) {
-  return (apartment?.building_email || building?.email || "").trim();
-}
+export { buildingEmailTo };
 
 export function BuildingEmailSheet({
   open,

@@ -195,3 +195,27 @@ describe("reading more than 1000 reservations (website 2026-11-05)", () => {
     expect(calls.length).toBe(Math.floor(n / PAGE_SIZE) + 1);
   });
 });
+
+describe("building emails can go to several addresses (website 2026-11-19)", async () => {
+  const { emailAddresses } = await import("@/lib/buildingEmail");
+  const web = await import("./web/building-email");
+  const parts = ["desk@mg2.ae", "Desk@MG2.ae", "security@mg2.ae", "bad@", "@x.com", "a@b", "o'brien@x.co.uk", "", " ", ",", ";", "\n"];
+  const list = cases(500, 77, (r) => Array.from({ length: r.int(0, 6) }, () => r.pick(parts)).join(r.pick([",", ";", " ", ", ", "; ", "\n", ""])));
+  it.each(list)("%s", (_l, field) => {
+    expect(emailAddresses(field)).toEqual(web.emailAddresses(field));
+  });
+  it("sends to the unit's own addresses, else the building's", async () => {
+    const { buildingEmailTo } = await import("@/lib/buildingEmail");
+    expect(buildingEmailTo({ building_email: "a@x.com; b@x.com" } as any, { email: "c@x.com" } as any)).toBe("a@x.com, b@x.com");
+    expect(buildingEmailTo({ building_email: "" } as any, { email: "c@x.com, C@x.com d@x.com" } as any)).toBe("c@x.com, d@x.com");
+    expect(buildingEmailTo(null, { email: "not an email" } as any)).toBe("");
+  });
+});
+
+describe("guest review notifications (website 2026-11-19)", () => {
+  it("open the reviewed stay, or the reservations list", async () => {
+    const { notificationTarget } = await import("@/lib/notify");
+    expect(notificationTarget({ kind: "review", reservation_id: "r1", dedupe_key: "review:abc" })).toEqual({ pathname: "/reservation/[id]", params: { id: "r1" } });
+    expect(notificationTarget({ kind: "review", reservation_id: null, dedupe_key: "review:abc" })).toBe("/reservations");
+  });
+});

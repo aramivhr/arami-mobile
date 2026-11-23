@@ -34,7 +34,8 @@ export function notificationTarget(n: Pick<AppNotification, "kind" | "reservatio
     const id = threadIdFromDedupe(n.dedupe_key);
     return id ? { pathname: "/thread/[id]", params: { id } } : "/messages";
   }
-  // Reservation changes and sync alerts ("alert") open the reservation they name, as on the website.
+  // Reservation changes, sync alerts ("alert") and guest reviews open the reservation they name.
+  // (The website opens reviews on its Reviews page, which the app does not have.)
   return n.reservation_id ? { pathname: "/reservation/[id]", params: { id: n.reservation_id } } : "/reservations";
 }
 
@@ -46,7 +47,7 @@ export type PushData = {
   inspection_id?: string | null;
 };
 
-const NOTIFICATION_KINDS: AppNotification["kind"][] = ["new", "modified", "cancelled", "message", "alert"];
+const NOTIFICATION_KINDS: AppNotification["kind"][] = ["new", "modified", "cancelled", "message", "alert", "review"];
 
 /** Where tapping a phone alert goes (data is set by the mobile-push-dispatch function). */
 export function pushTarget(data: PushData | null | undefined): Target {

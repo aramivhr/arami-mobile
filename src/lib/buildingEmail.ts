@@ -138,3 +138,20 @@ export function buildBuildingEmail(i: BuildingEmailInput) {
 
   return { subject, text, html };
 }
+
+const ONE_EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+
+/**
+ * The addresses in a building's (or unit's) email field, same as the website:
+ * it can hold several, separated by commas, semicolons or spaces, and the
+ * email goes to all of them.
+ */
+export function emailAddresses(field: string | null | undefined): string[] {
+  const out = String(field ?? "").split(/[\s,;]+/).map((s) => s.trim()).filter((s) => ONE_EMAIL.test(s));
+  return [...new Set(out.map((s) => s.toLowerCase()))].map((l) => out.find((s) => s.toLowerCase() === l)!);
+}
+
+/** The addresses the website sends to: the unit's own building email(s), else the building's. */
+export function buildingEmailTo(apartment?: { building_email?: string | null } | null, building?: { email?: string | null } | null) {
+  return emailAddresses(apartment?.building_email || building?.email).join(", ");
+}

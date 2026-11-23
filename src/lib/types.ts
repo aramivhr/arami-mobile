@@ -75,7 +75,7 @@ export interface BlockedDate {
 
 export interface AppNotification {
   id: string;
-  kind: "new" | "modified" | "cancelled" | "message" | "alert";
+  kind: "new" | "modified" | "cancelled" | "message" | "alert" | "review";
   title: string;
   body: string;
   reservation_id: string | null;
