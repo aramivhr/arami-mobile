@@ -219,3 +219,32 @@ describe("guest review notifications (website 2026-11-19)", () => {
     expect(notificationTarget({ kind: "review", reservation_id: null, dedupe_key: "review:abc" })).toBe("/reservations");
   });
 });
+
+describe("dashboard: how many nights each available unit stays free (website 2026-11-29)", async () => {
+  const { freeRunFrom, freeRunLabel } = await import("@/lib/freeNights");
+  const web = await import("./web/free-nights");
+  const list = cases(1000, 78, (r) => {
+    const today = r.int(0, 700);
+    const apts = ["a", "b", "c"];
+    const reservations = Array.from({ length: r.int(0, 12) }, () => {
+      const ci = today + r.int(-20, 30);
+      return { apartment_id: r.pick(apts), check_in: iso(ci), check_out: iso(ci + r.int(1, 10)), status: r.pick(STATUSES) };
+    });
+    const blocks = Array.from({ length: r.int(0, 4) }, () => {
+      const s = today + r.int(-10, 30);
+      return { apartment_id: r.pick(apts), start_date: iso(s), end_date: iso(s + r.int(0, 6)) };
+    });
+    return { today: iso(today), apt: r.pick(apts), reservations, blocks };
+  });
+  it.each(list)("%s", (_l, { today, apt, reservations, blocks }) => {
+    const mine = freeRunFrom(today, apt, reservations, blocks);
+    expect(mine).toEqual(web.freeRunFrom(today, apt, reservations, blocks));
+    if (mine.nights) expect(freeRunLabel(mine)).toMatch(new RegExp(`^Free ${mine.nights} nights? · until \\d{1,2} [A-Z][a-z]{2,3}$`));
+  });
+  it("labels", () => {
+    expect(freeRunLabel({ nights: null, until: null })).toBe("Free · no bookings ahead");
+    expect(freeRunLabel({ nights: 0, until: "2026-11-29" })).toBe("Blocked today");
+    expect(freeRunLabel({ nights: 1, until: "2026-11-30" })).toBe("Free 1 night · until 30 Nov");
+    expect(freeRunLabel({ nights: 3, until: "2026-12-02" })).toBe("Free 3 nights · until 2 Dec");
+  });
+});

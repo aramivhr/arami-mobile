@@ -67,6 +67,8 @@ writeFileSync(
 );
 // Net payout (commission and the 2.5% bank fee), used by the Financial page.
 writeFileSync("tests/web/apartment-finance.ts", header + show("src/lib/apartment-finance.ts"));
+// Dashboard "Free N nights · until" next to each available unit.
+writeFileSync("tests/web/free-nights.ts", header + show("src/lib/free-nights.ts"));
 writeFileSync("tests/web/mobile-push-dispatch.ts", header + show("supabase/functions/mobile-push-dispatch/index.ts"));
 writeFileSync("tests/web/mobile-inspection-complete.ts", header + show("supabase/functions/mobile-inspection-complete/index.ts"));
 console.log("web oracle refreshed from", commit);

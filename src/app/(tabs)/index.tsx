@@ -8,6 +8,7 @@ import { StatusBadge, withAlpha } from "@/components/badges";
 import { useApartments, useBlockedDates, useBuildings, useReservations } from "@/hooks/data";
 import { useMyPermissions } from "@/hooks/permissions";
 import { addDays, toISO } from "@/lib/dates";
+import { freeRunFrom, freeRunLabel } from "@/lib/freeNights";
 import { UPCOMING_DAYS, receivedAt, receivedToday, upcomingReservations } from "@/lib/upcoming";
 import { useColors } from "@/lib/theme";
 import type { Reservation } from "@/lib/types";
@@ -70,10 +71,10 @@ export default function Dashboard() {
 
   const available = useMemo(
     () =>
-      activeApartments.filter(
-        (apt) => !reservations.some((r) => r.apartment_id === apt.id && today >= r.check_in && today < r.check_out && r.status !== "cancelled"),
-      ),
-    [activeApartments, reservations, today],
+      activeApartments
+        .filter((apt) => !reservations.some((r) => r.apartment_id === apt.id && today >= r.check_in && today < r.check_out && r.status !== "cancelled"))
+        .map((apt) => ({ ...apt, free: freeRunFrom(today, apt.id, reservations, blockedDates) })),
+    [activeApartments, reservations, blockedDates, today],
   );
 
   const aptInfo = (id: string) => {
@@ -188,9 +189,14 @@ export default function Dashboard() {
                       {bld?.name}
                     </Text>
                   </View>
-                  <Text muted size={12}>
-                    {apt.type} · {apt.max_guests} guests
-                  </Text>
+                  <View style={{ alignItems: "flex-end", flexShrink: 1 }}>
+                    <Text weight="semibold" size={12} style={{ color: apt.free.nights === 0 ? c.destructive : c.emerald }}>
+                      {freeRunLabel(apt.free)}
+                    </Text>
+                    <Text muted size={12}>
+                      {apt.type} · {apt.max_guests} guests
+                    </Text>
+                  </View>
                 </View>
               </View>
             );
