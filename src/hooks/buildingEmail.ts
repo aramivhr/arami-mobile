@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
-import { supabase } from "@/lib/supabase";
+import { invokeWithSession } from "@/lib/supabase";
 import type { BuildingEmailPurpose } from "@/lib/buildingEmail";
 
 // Email a building's management about a unit through the website's
@@ -33,7 +33,7 @@ export interface BuildingEmailRequest {
 export function useSendBuildingEmail() {
   return useMutation({
     mutationFn: async (body: BuildingEmailRequest) => {
-      const { data, error } = await supabase.functions.invoke("send-building-email", { body });
+      const { data, error } = await invokeWithSession<any>("send-building-email", { ...body });
       if (error) {
         // A refusal carries its reason in the JSON body.
         let message = error.message;
