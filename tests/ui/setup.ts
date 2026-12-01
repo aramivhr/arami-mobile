@@ -100,6 +100,8 @@ vi.mock("@/lib/supabase", () => ({
   get supabase() {
     return (globalThis as any).__db;
   },
+  SIGNED_OUT_MESSAGE: "Your sign-in has expired. Please sign in again, then try once more.",
+  invokeWithSession: (name: string, body: Record<string, unknown>) => (globalThis as any).__db.functions.invoke(name, { body }),
   invokeFunction: async (name: string, body: Record<string, unknown>) => {
     const { data, error } = await (globalThis as any).__db.functions.invoke(name, { body });
     if (error) throw error;
