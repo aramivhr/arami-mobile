@@ -343,77 +343,64 @@ export function useApartmentFinance() {
   });
 }
 
-// ---- Nightly prices (super admins) ----
-// Same tables and write as the website's Pricing page (rent-halo-system
-// src/hooks/use-pricing.ts): a unit's price lives in daily_rates under its
-// room type's first rate plan. Saving a row there fires the website's database
-// trigger, which queues the change for Channex, and Channex sends it on to
-// Booking.com, Airbnb and the other channels.
+// ---- Nightly prices ----
+// Same as the website's calendar (rent-halo-system src/hooks/use-pricing.ts,
+// useCalendarRates / useSetNightPrice): PriceLabs sets the prices and pushes
+// them straight to Channex, so they are read from Channex through the website's
+// calendar-rates function. A changed night is fixed in PriceLabs as a date
+// override (so its next sync keeps it) and sent to Channex at once.
 
-export interface RatePlanRef {
-  id: string;
-  room_type_id: string;
+export interface CalendarRates {
+  currency: string;
+  /** {apartmentId: {date: nightly rate}} as Channex has it. */
+  rates: Record<string, Record<string, number>>;
+  incomplete?: boolean;
 }
 
-/** The rate plan the website's Pricing page edits by default for each room type (its first one). */
-export function useDefaultRatePlans(roomTypeIds: string[], enabled: boolean) {
-  const key = [...roomTypeIds].sort().join(",");
+/** Nightly prices for staff who can see financials (at most three months at a time). */
+export function useCalendarRates(from: string, to: string, enabled: boolean) {
   return useQuery({
-    queryKey: ["rate_plans", "default", key],
-    enabled: enabled && roomTypeIds.length > 0,
-    queryFn: async () => {
-      const rows = await fetchAll<RatePlanRef & { created_at: string }>((from, to) =>
-        supabase.from("rate_plans").select("id, room_type_id, created_at").in("room_type_id", roomTypeIds).order("created_at").order("id").range(from, to),
-      );
-      const out = new Map<string, string>();
-      for (const r of rows) if (!out.has(r.room_type_id)) out.set(r.room_type_id, r.id);
-      return out;
-    },
-  });
-}
-
-/** Prices by `${rate_plan_id}|${date}` for the given plans and dates. */
-export function useDailyRates(ratePlanIds: string[], from: string, to: string, enabled: boolean) {
-  const key = [...ratePlanIds].sort().join(",");
-  return useQuery({
-    queryKey: ["daily_rates", "calendar", key, from, to],
-    enabled: enabled && ratePlanIds.length > 0,
-    queryFn: async () => {
-      const rows = await fetchAll<{ rate_plan_id: string; date: string; rate: number; currency: string | null }>((f, t) =>
-        supabase
-          .from("daily_rates")
-          .select("rate_plan_id, date, rate, currency")
-          .in("rate_plan_id", ratePlanIds)
-          .gte("date", from)
-          .lte("date", to)
-          .order("date")
-          .order("rate_plan_id")
-          .range(f, t),
-      );
-      const out = new Map<string, { rate: number; currency: string }>();
-      for (const r of rows) out.set(`${r.rate_plan_id}|${r.date}`, { rate: Number(r.rate), currency: r.currency ?? "AED" });
-      return out;
-    },
-  });
-}
-
-/** Sets one price for every night in `dates` (the website's upsert, one row per night). */
-export function useSetDailyRates() {
-  const qc = useQueryClient();
-  const { user } = useAuth();
-  return useMutation({
-    mutationFn: async (v: { room_type_id: string; rate_plan_id: string; dates: string[]; rate: number; currency?: string }) => {
-      const rows = v.dates.map((date) => ({
-        user_id: user!.id,
-        room_type_id: v.room_type_id,
-        rate_plan_id: v.rate_plan_id,
-        date,
-        rate: v.rate,
-        currency: v.currency ?? "AED",
-      }));
-      const { error } = await supabase.from("daily_rates").upsert(rows, { onConflict: "room_type_id,rate_plan_id,date" });
+    queryKey: ["calendar-rates", from, to],
+    enabled,
+    staleTime: 2 * 60_000,
+    refetchInterval: 5 * 60_000,
+    queryFn: async (): Promise<CalendarRates> => {
+      const { data, error } = await supabase.functions.invoke("calendar-rates", { body: { from, to } });
       if (error) throw error;
+      return data as CalendarRates;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["daily_rates"] }),
+  });
+}
+
+/** Changes one night's price (admins). `unitIds` share the price and update in the calendar at once. */
+export function useSetNightPrice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { apartmentId: string; date: string; price: number; unitIds: string[] }) => {
+      const { data, error } = await supabase.functions.invoke("calendar-rates", {
+        body: { action: "set", apartment_id: v.apartmentId, date: v.date, price: v.price },
+      });
+      if (error) {
+        // The function's own reason (e.g. PriceLabs not connected) is in the response body.
+        let message = (error as Error).message;
+        try {
+          const b = await (error as { context?: Response }).context?.json();
+          if (b?.error) message = String(b.error);
+        } catch {
+          /* keep the generic message */
+        }
+        throw new Error(message);
+      }
+      if (data?.error) throw new Error(String(data.error));
+      return data as { ok: true; price: number; applies_to: string[] };
+    },
+    onSuccess: (data, v) => {
+      for (const [key, value] of qc.getQueriesData<CalendarRates>({ queryKey: ["calendar-rates"] })) {
+        if (!value) continue;
+        const rates = { ...value.rates };
+        for (const id of v.unitIds) rates[id] = { ...(rates[id] ?? {}), [v.date]: data.price };
+        qc.setQueryData(key, { ...value, rates });
+      }
+    },
   });
 }
