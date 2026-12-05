@@ -83,3 +83,16 @@ export function useColorScheme() {
   return (globalThis as any).__scheme ?? "light";
 }
 export const Appearance = { getColorScheme: () => (globalThis as any).__scheme ?? "light", addChangeListener: () => ({ remove() {} }) };
+
+// Animated: values are plain numbers, animated components are the host elements.
+class AnimatedValue {
+  constructor(public v: number) {}
+  setValue(v: number) { this.v = v; }
+}
+export const Animated = {
+  Value: AnimatedValue,
+  View: host("Animated.View"),
+  ScrollView,
+  multiply: (a: AnimatedValue, b: number) => new AnimatedValue(a.v * b),
+  event: (..._args: unknown[]) => () => {},
+};

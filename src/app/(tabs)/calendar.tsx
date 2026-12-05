@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
+import { Alert, Animated, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { AlertTriangle, CalendarPlus, ChevronLeft, ChevronRight, Lock, Unlock } from "lucide-react-native";
 import { Screen } from "@/components/Screen";
@@ -12,19 +12,22 @@ import {
   useApartments,
   useBlockedDates,
   useBuildings,
+  useCalendarRates,
   useDeleteBlockedDate,
   useOverbookings,
   useReservations,
+  useSetNightPrice,
 } from "@/hooks/data";
 import type { Overbooking } from "@/lib/overbookings";
-import { useMyPermissions } from "@/hooks/permissions";
+import { useMyPermissions, useUserType } from "@/hooks/permissions";
 import { useColors } from "@/lib/theme";
 import { calendarDays, dateStr, daysInMonth, formatAmount, formatMonth, nightsBetween, todayScrollX, type CalendarDay } from "@/lib/dates";
 import type { Apartment, BlockedDate, Reservation } from "@/lib/types";
 import { dayCell as overlapCell } from "@/lib/calendar-overlaps";
 
 // The website's calendar grid (units down the side, days across), sized for a
-// phone: about two weeks are visible and the rest scrolls sideways. Same colors,
+// phone: about five days are visible, wide enough for the guest's name and the
+// night's price, and the rest scrolls sideways. Same colors,
 // labels and actions as the website. The date row stays at the top while the
 // units scroll up and down, and on the current month today is the third column.
 
@@ -55,6 +58,8 @@ export default function CalendarScreen() {
   const [blockEnd, setBlockEnd] = useState("");
   const [blockReason, setBlockReason] = useState("");
   const [overbooking, setOverbooking] = useState<Overbooking | null>(null);
+  const [priceInput, setPriceInput] = useState("");
+  const [priceConfirm, setPriceConfirm] = useState(false);
 
   const buildingsQ = useBuildings();
   const apartmentsQ = useApartments();
@@ -71,10 +76,17 @@ export default function CalendarScreen() {
   const showContacts = (perms?.show_contacts ?? false) || !!perms?.isAdmin;
   const canAdd = !!(perms?.can_add_reservations || perms?.isAdmin);
   const canEditAny = !!(perms?.can_edit_reservations || perms?.isAdmin);
+  // Prices, as on the website's calendar: shown to staff who can see financials,
+  // changed by admins and super admins.
+  const { data: userType } = useUserType();
+  const canSetPrice = !!perms?.isAdmin || userType === "super_admin" || userType === "admin";
+  const canSeePrices = showFinancial || canSetPrice;
 
   const nDays = daysInMonth(year, month);
+  // Days in the range past today (so the month's end is never cut short), and days on screen at once.
   const visibleDays = width >= 768 ? 23 : 14;
-  const colW = Math.max(22, (Math.min(width, 900) - 28 - LABEL_W) / visibleDays);
+  const onScreen = width >= 768 ? 9 : 5;
+  const colW = Math.max(48, (Math.min(width, 900) - 28 - LABEL_W) / onScreen);
   const todayStr = dateStr(now.getFullYear(), now.getMonth(), now.getDate());
   // Columns: the month, plus a few days either side on the current month so today can be third from the left.
   const days = useMemo(() => calendarDays(year, month, todayStr, visibleDays), [year, month, todayStr, visibleDays]);
@@ -92,6 +104,12 @@ export default function CalendarScreen() {
         return d !== 0 ? d : a.name.localeCompare(b.name, undefined, { numeric: true });
       });
   }, [building, allApartments, buildings, blocked, year, month, nDays]);
+
+  // Nightly prices of free nights from today on (what PriceLabs set in Channex).
+  const priceFrom = rangeStart > todayStr ? rangeStart : todayStr;
+  const ratesQ = useCalendarRates(priceFrom, rangeEnd, canSeePrices && rangeEnd >= todayStr);
+  const setNightPrice = useSetNightPrice();
+  const priceOf = (aptId: string, ds: string): number | null => (ds >= todayStr ? ratesQ.data?.rates?.[aptId]?.[ds] ?? null : null);
 
   // Channel bookings with no free unit: a red row under the last unit each could
   // go in, or at the top when none of those units is in view on "All Buildings".
@@ -135,22 +153,58 @@ export default function CalendarScreen() {
   };
 
   // Scroll so today is the third column on the current month (the start on other months).
-  // The date row is its own strip (so it can stay at the top) and follows the grid sideways.
+  // The date row is its own strip (so it can stay at the top) and follows the grid sideways:
+  // the grid's scroll position drives the strip's offset on the native side, so the two
+  // move as one, frame by frame, also during momentum and bounce. (Mirroring it with
+  // scrollTo on every scroll event lagged behind and drifted out of line.)
+  // The value is only ever written by the grid's own scroll events (never guessed), and
+  // once the grid comes to rest the JS copy is set to the same position, so a later
+  // re-render can't put the strip back somewhere else.
   const hScroll = useRef<ScrollView>(null);
-  const headScroll = useRef<ScrollView>(null);
+  const [scrollX] = useState(() => new Animated.Value(0));
+  const headX = useMemo(() => Animated.multiply(scrollX, -1), [scrollX]);
+  const [onGridScroll] = useState(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    return Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
+      useNativeDriver: true,
+      listener: (e: { nativeEvent: { contentOffset: { x: number } } }) => {
+        const x = e.nativeEvent.contentOffset.x;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => scrollX.setValue(x), 150);
+      },
+    });
+  });
+  const gridW = days.length * colW;
+  const startX = todayScrollX(days, todayStr, colW);
+  // Also once the grid has its size (a scroll asked for before that can be dropped), once per month shown.
+  const placedFor = useRef("");
+  const scrollToStart = () => {
+    const key = `${days[0].ds}|${colW}`;
+    if (placedFor.current === key) return;
+    placedFor.current = key;
+    hScroll.current?.scrollTo({ x: startX, animated: false });
+  };
   useEffect(() => {
-    const x = todayScrollX(days, todayStr, colW);
-    const t = setTimeout(() => {
-      hScroll.current?.scrollTo({ x, animated: false });
-      headScroll.current?.scrollTo({ x, animated: false });
-    }, 50);
+    const t = setTimeout(() => hScroll.current?.scrollTo({ x: startX, animated: false }), 50);
     return () => clearTimeout(t);
-  }, [days, todayStr, colW]);
+  }, [startX, days]);
 
   const shiftMonth = (n: number) => {
     const d = new Date(year, month + n, 1);
     setYear(d.getFullYear());
     setMonth(d.getMonth());
+  };
+
+  // Back to this month with today third from the left (also when already on this month but scrolled away).
+  const goToday = () => {
+    const t = new Date();
+    if (t.getFullYear() !== year || t.getMonth() !== month) {
+      setYear(t.getFullYear());
+      setMonth(t.getMonth());
+      return;
+    }
+    const x = todayScrollX(days, todayStr, colW);
+    hScroll.current?.scrollTo({ x, animated: true });
   };
 
   const openReservation = (r: Reservation) => router.push({ pathname: "/reservation/[id]", params: { id: r.id } });
@@ -162,11 +216,11 @@ export default function CalendarScreen() {
   );
 
   const label = (r: Reservation) => {
-    const nights = nightsBetween(r.check_in, r.check_out);
-    const first = (r.guest_name ?? "Guest").split(" ")[0] || "Guest";
-    const name = nights < 4 ? first.slice(0, 2) : first;
+    const name = (r.guest_name ?? "Guest").trim() || "Guest";
+    const guests = (r.adults ?? 0) + (r.children ?? 0);
+    const who = guests > 0 ? `${name} · ${guests} ${guests === 1 ? "guest" : "guests"}` : name;
     // Price first: short stays have little room and the label is cut from the end.
-    return showFinancial ? `${formatAmount(r.total_price)} · ${name}` : name;
+    return showFinancial ? `${formatAmount(r.total_price)} · ${who}` : who;
   };
 
   const onCellPress = (aptId: string, ds: string, s: DayStatus) => {
@@ -176,6 +230,9 @@ export default function CalendarScreen() {
       setCell({ type: "block", apartmentId: aptId, date: ds });
       setBlockEnd(ds);
       setBlockReason("");
+      const p = priceOf(aptId, ds);
+      setPriceInput(p == null ? "" : String(Math.round(p)));
+      setPriceConfirm(false);
     }
   };
 
@@ -186,6 +243,32 @@ export default function CalendarScreen() {
       setCell(null);
     } catch (e) {
       Alert.alert("Could not block dates", (e as Error).message);
+    }
+  };
+
+  // The tapped night's new price: a second tap confirms, as on the website.
+  const doSetPrice = async () => {
+    if (!cell) return;
+    const price = Number(priceInput.replace(",", "."));
+    if (!Number.isFinite(price) || price <= 0) {
+      Alert.alert("Enter a price", "The nightly price must be more than 0.");
+      return;
+    }
+    if (!priceConfirm) {
+      setPriceConfirm(true);
+      return;
+    }
+    const apt = allApartments.find((a) => a.id === cell.apartmentId);
+    const unitIds = apt?.room_type_id ? allApartments.filter((a) => a.room_type_id === apt.room_type_id).map((a) => a.id) : [cell.apartmentId];
+    try {
+      const out = await setNightPrice.mutateAsync({ apartmentId: cell.apartmentId, date: cell.date, price, unitIds });
+      const others = out.applies_to.length > 1 ? ` (shared by ${out.applies_to.join(", ")})` : "";
+      setPriceConfirm(false);
+      setCell(null);
+      Alert.alert("Price saved", `AED ${formatAmount(out.price)} for ${cell.date}${others}. PriceLabs keeps it; Channex and the booking sites update within a few minutes.`);
+    } catch (e) {
+      setPriceConfirm(false);
+      Alert.alert("Price not changed", (e as Error).message);
     }
   };
 
@@ -212,17 +295,46 @@ export default function CalendarScreen() {
     buildingsQ.refetch();
   };
 
-  const dayCell = (d: CalendarDay) => {
-    const isToday = d.ds === todayStr;
-    const weekend = d.dow === 0 || d.dow === 6;
+  // The night's price in the free-date sheet (staff who can see financials; admins can change it).
+  const priceSection = (aptId: string, date: string) => {
+    if (date < todayStr) return null;
+    const current = priceOf(aptId, date);
     return (
-      <View key={d.ds} style={{ width: colW, alignItems: "center", justifyContent: "center", backgroundColor: isToday ? withAlpha(c.accent, 0.12) : weekend ? c.muted : undefined }}>
-        <Text muted size={9}>
-          {DOW[d.dow]}
-        </Text>
-        <Text size={11} weight={isToday ? "bold" : "regular"} muted={!d.inMonth && !isToday} style={isToday ? { color: c.accent } : undefined}>
-          {d.day}
-        </Text>
+      <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: c.border, paddingTop: 12 }}>
+        <Text weight="medium">Price for {date}</Text>
+        {canSetPrice ? (
+          <>
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <Input
+                value={priceInput}
+                onChangeText={(v) => {
+                  setPriceInput(v);
+                  setPriceConfirm(false);
+                }}
+                keyboardType="decimal-pad"
+                placeholder="AED"
+                accessibilityLabel="Price for the night"
+                style={{ flex: 1 }}
+              />
+              <Button
+                title={priceConfirm ? "Confirm" : "Save Price"}
+                variant={priceConfirm ? "default" : "outline"}
+                onPress={doSetPrice}
+                loading={setNightPrice.isPending}
+                disabled={!priceInput || Number(priceInput) === current}
+              />
+            </View>
+            <Text muted size={12}>
+              {priceConfirm
+                ? `Set AED ${formatAmount(Number(priceInput))} on all channels? It's fixed in PriceLabs for this night.`
+                : current == null
+                  ? "No price from Channex for this night."
+                  : `Now AED ${formatAmount(Math.round(current))}. Saved in PriceLabs and sent to Channex and the booking sites.`}
+            </Text>
+          </>
+        ) : (
+          <Text muted>{current == null ? "No price from Channex for this night." : `AED ${formatAmount(Math.round(current))} a night`}</Text>
+        )}
       </View>
     );
   };
@@ -256,22 +368,35 @@ export default function CalendarScreen() {
           <Text weight="semibold" size={16}>
             {formatMonth(year, month)}
           </Text>
-          <Pressable onPress={() => shiftMonth(1)} hitSlop={10} style={{ padding: 8 }} accessibilityLabel="Next month">
-            <ChevronRight size={20} color={c.foreground} />
-          </Pressable>
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <Pressable
+              onPress={goToday}
+              hitSlop={6}
+              accessibilityLabel="Today"
+              style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: c.border }}
+            >
+              <Text size={12} weight="medium" style={{ color: c.accent }}>
+                Today
+              </Text>
+            </Pressable>
+            <Pressable onPress={() => shiftMonth(1)} hitSlop={10} style={{ padding: 8 }} accessibilityLabel="Next month">
+              <ChevronRight size={20} color={c.foreground} />
+            </Pressable>
+          </View>
         </View>
       </View>
 
       {/* Date row: stays at the top while scrolling down, and follows the grid sideways. */}
-      <View style={[edge, { flexDirection: "row", height: 38, borderBottomWidth: 1 }]}>
-        <View style={{ width: LABEL_W, justifyContent: "center", paddingHorizontal: 8, borderRightWidth: 1, borderRightColor: c.border }}>
+      <View style={[edge, { flexDirection: "row", height: 38, borderBottomWidth: 1, overflow: "hidden" }]}>
+        {/* Drawn over the strip (zIndex, solid background), so dates never show under "Apt". */}
+        <View style={{ width: LABEL_W, justifyContent: "center", paddingHorizontal: 8, borderRightWidth: 1, borderRightColor: c.border, backgroundColor: c.card, zIndex: 2 }}>
           <Text muted size={11} weight="medium">
             Apt
           </Text>
         </View>
-        <ScrollView horizontal ref={headScroll} scrollEnabled={false} showsHorizontalScrollIndicator={false}>
-          <View style={{ flexDirection: "row" }}>{days.map(dayCell)}</View>
-        </ScrollView>
+        <View collapsable={false} style={{ flex: 1, overflow: "hidden", zIndex: 1 }}>
+          <DateStrip days={days} colW={colW} todayStr={todayStr} x={headX} />
+        </View>
       </View>
 
       <View style={[edge, { borderBottomWidth: 1, borderBottomLeftRadius: 10, borderBottomRightRadius: 10, overflow: "hidden" }]}>
@@ -313,14 +438,18 @@ export default function CalendarScreen() {
           </View>
 
           {/* Days, scrolling sideways */}
-          <ScrollView
+          <Animated.ScrollView
             horizontal
             ref={hScroll}
             showsHorizontalScrollIndicator={false}
             scrollEventThrottle={16}
-            onScroll={(e) => headScroll.current?.scrollTo({ x: e.nativeEvent.contentOffset.x, animated: false })}
+            onScroll={onGridScroll}
+            onLayout={scrollToStart}
+            // Android: let the sideways swipe keep the gesture instead of the page scrolling.
+            nestedScrollEnabled
           >
-            <View>
+            {/* Fixed width, so the grid can already be scrolled to today before the units have loaded. */}
+            <View style={{ width: gridW }}>
               {rows.map((row) => {
                 if (row.type === "overbooking") return <OverbookingRow key={`ob-${row.ob.key}`} ob={row.ob} days={days} colW={colW} onPress={() => setOverbooking(row.ob)} />;
                 const apt = row.apt;
@@ -382,6 +511,7 @@ export default function CalendarScreen() {
                           />
                         );
                       }
+                      const price = s.type === "available" && canSeePrices ? priceOf(apt.id, ds) : null;
                       return (
                         <Pressable
                           key={d}
@@ -391,8 +521,23 @@ export default function CalendarScreen() {
                             borderRightWidth: 1,
                             borderRightColor: s.type === "blocked" ? c.blockedBorder : c.border,
                             backgroundColor: s.type === "blocked" ? c.blocked : c.card,
+                            alignItems: "center",
+                            justifyContent: "center",
                           }}
-                        />
+                        >
+                          {s.type === "blocked" ? (
+                            <Lock size={11} color={c.mutedForeground} />
+                          ) : price != null ? (
+                            // A slanted grey chip, like the website's calendar.
+                            <View
+                              style={{ alignSelf: "stretch", marginHorizontal: 3, marginVertical: 5, flex: 1, borderRadius: 3, backgroundColor: c.muted, alignItems: "center", justifyContent: "center", overflow: "hidden", transform: [{ skewX: "-12deg" }] }}
+                            >
+                              <Text muted size={9} weight="semibold" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ fontStyle: "italic", paddingHorizontal: 2, transform: [{ skewX: "12deg" }] }}>
+                                AED {formatAmount(Math.round(price))}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </Pressable>
                       );
                     })}
 
@@ -402,12 +547,12 @@ export default function CalendarScreen() {
                         if (statuses[i - 1]?.type === "overlap") return null;
                         const shown = s.stays[s.stays.length - 1];
                         let span = 1;
-                        while (span < 4 && statuses[i + span]?.type === "overlap") span++;
+                        while (statuses[i + span]?.type === "overlap") span++;
                         return (
                           <View
                             key={`l${i}`}
                             pointerEvents="none"
-                            style={{ position: "absolute", left: i * colW + 3, top: 0, height: ROW_H, width: Math.max(span, 2) * colW - 6, flexDirection: "row", alignItems: "center", gap: 3, overflow: "hidden", zIndex: 2 }}
+                            style={{ position: "absolute", left: i * colW + 3, top: 0, height: ROW_H, width: span * colW - 6, flexDirection: "row", alignItems: "center", gap: 3, overflow: "hidden", zIndex: 2 }}
                           >
                             <AlertTriangle size={11} color="#fff" />
                             <Text size={10} weight="bold" numberOfLines={1} style={{ color: "#fff", flexShrink: 1 }}>
@@ -418,14 +563,24 @@ export default function CalendarScreen() {
                       }
                       const res = s.type === "reserved" ? s.res : s.type === "split" ? s.checkin : null;
                       const afterOverlap = s.type === "reserved" && statuses[i - 1]?.type === "overlap" && res && res.check_out > days[i].ds;
-                      if (!res || (res.check_in !== days[i].ds && !afterOverlap)) return null;
-                      const span = Math.min(nightsBetween(days[i].ds < res.check_in ? res.check_in : days[i].ds, res.check_out), 4);
+                      if (!res || (res.check_in !== days[i].ds && !afterOverlap && !(i === 0 && s.type === "reserved"))) return null;
+                      // The label stays on its own bar: it ends where the bar meets an overbooking,
+                      // a changeover or the next stay, so labels never run into each other.
+                      let run = 1;
+                      while (i + run < statuses.length) {
+                        const n = statuses[i + run];
+                        if (n.type !== "reserved" || n.res.id !== res.id) break;
+                        run++;
+                      }
                       const left = i * colW + (s.type === "split" ? colW / 2 + 1 : 2);
+                      const tail = statuses[i + run];
+                      const intoChangeover = tail?.type === "split" && tail.checkout.id === res.id ? colW / 2 - 1 : 0;
+                      const width = run * colW + intoChangeover - (s.type === "split" ? colW / 2 + 1 : 2) - 2;
                       return (
                         <View
                           key={`l${i}`}
                           pointerEvents="none"
-                          style={{ position: "absolute", left, top: 0, height: ROW_H, width: span * colW - 4, flexDirection: "row", alignItems: "center", gap: 3, overflow: "hidden" }}
+                          style={{ position: "absolute", left, top: 0, height: ROW_H, width, flexDirection: "row", alignItems: "center", gap: 3, overflow: "hidden" }}
                         >
                           {res.is_overbooking ? <AlertTriangle size={11} color="#fff" /> : <SourceBadge source={res.source || "direct"} size="sm" />}
                           <Text size={10} weight="semibold" numberOfLines={1} style={{ color: "#fff", flexShrink: 1 }}>
@@ -438,7 +593,7 @@ export default function CalendarScreen() {
                 );
               })}
             </View>
-          </ScrollView>
+          </Animated.ScrollView>
         </View>
 
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14, padding: 12 }}>
@@ -513,6 +668,7 @@ export default function CalendarScreen() {
             <Field label="Reason">
               <Input value={blockReason} onChangeText={setBlockReason} placeholder="e.g. Maintenance, Owner use..." />
             </Field>
+            {canSeePrices && priceSection(cell.apartmentId, cell.date)}
           </>
         )}
       </Sheet>
@@ -545,6 +701,32 @@ export default function CalendarScreen() {
     </Screen>
   );
 }
+
+/**
+ * The row of dates. Memoised: it re-renders only when the month or the column
+ * size changes, so loading data never re-sends its position while the grid moves it.
+ */
+const DateStrip = React.memo(function DateStrip({ days, colW, todayStr, x }: { days: CalendarDay[]; colW: number; todayStr: string; x: Animated.AnimatedInterpolation<number> | Animated.AnimatedMultiplication<number> }) {
+  const c = useColors();
+  return (
+    <Animated.View style={{ flexDirection: "row", width: days.length * colW, height: "100%", transform: [{ translateX: x }] }}>
+      {days.map((d) => {
+        const isToday = d.ds === todayStr;
+        const weekend = d.dow === 0 || d.dow === 6;
+        return (
+          <View key={d.ds} style={{ width: colW, alignItems: "center", justifyContent: "center", backgroundColor: isToday ? withAlpha(c.accent, 0.12) : weekend ? c.muted : undefined }}>
+            <Text muted size={9}>
+              {DOW[d.dow]}
+            </Text>
+            <Text size={11} weight={isToday ? "bold" : "regular"} muted={!d.inMonth && !isToday} style={isToday ? { color: c.accent } : undefined}>
+              {d.day}
+            </Text>
+          </View>
+        );
+      })}
+    </Animated.View>
+  );
+});
 
 function Legend({ swatch, label }: { swatch: React.ReactNode; label: string }) {
   return (
