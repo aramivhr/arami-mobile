@@ -342,3 +342,78 @@ export function useApartmentFinance() {
     },
   });
 }
+
+// ---- Nightly prices (super admins) ----
+// Same tables and write as the website's Pricing page (rent-halo-system
+// src/hooks/use-pricing.ts): a unit's price lives in daily_rates under its
+// room type's first rate plan. Saving a row there fires the website's database
+// trigger, which queues the change for Channex, and Channex sends it on to
+// Booking.com, Airbnb and the other channels.
+
+export interface RatePlanRef {
+  id: string;
+  room_type_id: string;
+}
+
+/** The rate plan the website's Pricing page edits by default for each room type (its first one). */
+export function useDefaultRatePlans(roomTypeIds: string[], enabled: boolean) {
+  const key = [...roomTypeIds].sort().join(",");
+  return useQuery({
+    queryKey: ["rate_plans", "default", key],
+    enabled: enabled && roomTypeIds.length > 0,
+    queryFn: async () => {
+      const rows = await fetchAll<RatePlanRef & { created_at: string }>((from, to) =>
+        supabase.from("rate_plans").select("id, room_type_id, created_at").in("room_type_id", roomTypeIds).order("created_at").order("id").range(from, to),
+      );
+      const out = new Map<string, string>();
+      for (const r of rows) if (!out.has(r.room_type_id)) out.set(r.room_type_id, r.id);
+      return out;
+    },
+  });
+}
+
+/** Prices by `${rate_plan_id}|${date}` for the given plans and dates. */
+export function useDailyRates(ratePlanIds: string[], from: string, to: string, enabled: boolean) {
+  const key = [...ratePlanIds].sort().join(",");
+  return useQuery({
+    queryKey: ["daily_rates", "calendar", key, from, to],
+    enabled: enabled && ratePlanIds.length > 0,
+    queryFn: async () => {
+      const rows = await fetchAll<{ rate_plan_id: string; date: string; rate: number; currency: string | null }>((f, t) =>
+        supabase
+          .from("daily_rates")
+          .select("rate_plan_id, date, rate, currency")
+          .in("rate_plan_id", ratePlanIds)
+          .gte("date", from)
+          .lte("date", to)
+          .order("date")
+          .order("rate_plan_id")
+          .range(f, t),
+      );
+      const out = new Map<string, { rate: number; currency: string }>();
+      for (const r of rows) out.set(`${r.rate_plan_id}|${r.date}`, { rate: Number(r.rate), currency: r.currency ?? "AED" });
+      return out;
+    },
+  });
+}
+
+/** Sets one price for every night in `dates` (the website's upsert, one row per night). */
+export function useSetDailyRates() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  return useMutation({
+    mutationFn: async (v: { room_type_id: string; rate_plan_id: string; dates: string[]; rate: number; currency?: string }) => {
+      const rows = v.dates.map((date) => ({
+        user_id: user!.id,
+        room_type_id: v.room_type_id,
+        rate_plan_id: v.rate_plan_id,
+        date,
+        rate: v.rate,
+        currency: v.currency ?? "AED",
+      }));
+      const { error } = await supabase.from("daily_rates").upsert(rows, { onConflict: "room_type_id,rate_plan_id,date" });
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["daily_rates"] }),
+  });
+}
