@@ -76,9 +76,10 @@ export default function CalendarScreen() {
   const showContacts = (perms?.show_contacts ?? false) || !!perms?.isAdmin;
   const canAdd = !!(perms?.can_add_reservations || perms?.isAdmin);
   const canEditAny = !!(perms?.can_edit_reservations || perms?.isAdmin);
-  // Prices: like the website's Pricing page, super admins only.
+  // Prices: admins and super admins (Gevorg, 2026-12-05). The database lets anyone
+  // with the admin role write daily_rates, the same rule the website's Pricing page relies on.
   const { data: userType } = useUserType();
-  const canPrice = userType === "super_admin";
+  const canPrice = userType === "super_admin" || userType === "admin";
 
   const nDays = daysInMonth(year, month);
   // Days in the range past today (so the month's end is never cut short), and days on screen at once.

@@ -4,7 +4,7 @@ import CalendarScreen from "@/app/(tabs)/calendar";
 import { APARTMENTS, BUILDINGS, byLabel, press, render, setup, textOf, type } from "./harness";
 
 // Nightly prices on the calendar: shown on free nights and changed from the
-// free-date sheet, for super admins only (the website's Pricing page is theirs).
+// free-date sheet, for admins and super admins (owners never see them).
 
 beforeAll(() => vi.useFakeTimers({ toFake: ["Date"] }));
 afterAll(() => vi.useRealTimers());
@@ -27,9 +27,9 @@ const tables = () => ({
 });
 
 describe("Calendar prices", () => {
-  it("super admins see the price of free nights and can change it", async () => {
+  it.each(["super_admin", "admin"] as const)("%s sees the price of free nights and can change it", async (role) => {
     vi.setSystemTime(Date.UTC(2026, 2, 8, 8));
-    const db = setup("super_admin", { show_financial: true }, tables());
+    const db = setup(role, { show_financial: true }, tables());
     const { r, unmount } = await render(<CalendarScreen />);
     const text = textOf(r);
     // Unit 1501 (room type g1) is free on Mar 10: the first rate plan's price, like the website.
@@ -59,7 +59,7 @@ describe("Calendar prices", () => {
     await unmount();
   });
 
-  it.each(["admin", "owner"] as const)("%s sees no prices and no price field", async (role) => {
+  it.each(["owner"] as const)("%s sees no prices and no price field", async (role) => {
     vi.setSystemTime(Date.UTC(2026, 2, 8, 8));
     setup(role, { show_financial: true, can_add_reservations: true }, tables());
     const { r, unmount } = await render(<CalendarScreen />);
