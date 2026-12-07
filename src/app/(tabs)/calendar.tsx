@@ -265,7 +265,8 @@ export default function CalendarScreen() {
       const others = out.applies_to.length > 1 ? ` (shared by ${out.applies_to.join(", ")})` : "";
       setPriceConfirm(false);
       setCell(null);
-      Alert.alert("Price saved", `AED ${formatAmount(out.price)} for ${cell.date}${others}. PriceLabs keeps it; Channex and the booking sites update within a few minutes.`);
+      Alert.alert("Price saved", `AED ${formatAmount(out.price)} for ${cell.date}${others}. Channex and the booking sites update within a few minutes.` +
+        (out.pricelabs ? " PriceLabs keeps it." : " PriceLabs isn't connected, so its next daily sync may put its own price back."));
     } catch (e) {
       setPriceConfirm(false);
       Alert.alert("Price not changed", (e as Error).message);
@@ -326,10 +327,10 @@ export default function CalendarScreen() {
             </View>
             <Text muted size={12}>
               {priceConfirm
-                ? `Set AED ${formatAmount(Number(priceInput))} on all channels? It's fixed in PriceLabs for this night.`
+                ? `Set AED ${formatAmount(Number(priceInput))} on all channels for this night?`
                 : current == null
                   ? "No price from Channex for this night."
-                  : `Now AED ${formatAmount(Math.round(current))}. Saved in PriceLabs and sent to Channex and the booking sites.`}
+                  : `Now AED ${formatAmount(Math.round(current))}. Sent to Channex and the booking sites.`}
             </Text>
           </>
         ) : (

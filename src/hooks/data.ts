@@ -392,7 +392,7 @@ export function useSetNightPrice() {
         throw new Error(message);
       }
       if (data?.error) throw new Error(String(data.error));
-      return data as { ok: true; price: number; applies_to: string[] };
+      return data as { ok: true; price: number; pricelabs?: boolean; applies_to: string[] };
     },
     onSuccess: (data, v) => {
       for (const [key, value] of qc.getQueriesData<CalendarRates>({ queryKey: ["calendar-rates"] })) {

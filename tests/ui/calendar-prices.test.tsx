@@ -60,7 +60,7 @@ describe("Calendar prices", () => {
     const save = () => r.root.findAll((n) => typeof n.type === "string" && typeof n.props.onPress === "function" && /^(Save Price|Confirm)$/.test(textOf(n))).pop()!;
     await press(save());
     // First tap asks to confirm; nothing sent yet.
-    expect(textOf(r)).toContain("Set AED 700 on all channels?");
+    expect(textOf(r)).toContain("Set AED 700 on all channels for this night?");
     expect(db.functionCalls.filter((c) => c.body?.action === "set")).toHaveLength(0);
     await press(save());
     expect(db.functionCalls.filter((c) => c.body?.action === "set").map((c) => c.body)).toEqual([
