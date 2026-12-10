@@ -40,7 +40,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     // Remove this phone's alert token while still signed in (its row is only deletable by its owner).
     await unregisterPush();
-    await supabase.auth.signOut();
+    // Only this phone. The default ("global") also signs the account out on
+    // every other phone and browser, which broke building emails on 1 Dec 2026.
+    await supabase.auth.signOut({ scope: "local" });
   }, []);
 
   return (
