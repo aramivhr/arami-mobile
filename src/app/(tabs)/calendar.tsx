@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Animated, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
+import { Alert, Animated, Pressable, RefreshControl, ScrollView, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { AlertTriangle, CalendarPlus, ChevronLeft, ChevronRight, Lock, Unlock } from "lucide-react-native";
-import { Screen } from "@/components/Screen";
 import { Button, Field, Input, PageHeader, Select, Sheet, Text } from "@/components/ui";
 import { SourceBadge, withAlpha } from "@/components/badges";
 import { RangePicker } from "@/components/RangePicker";
@@ -34,6 +33,7 @@ import { dayCell as overlapCell } from "@/lib/calendar-overlaps";
 const DOW = ["S", "M", "T", "W", "T", "F", "S"];
 const LABEL_W = 96;
 const ROW_H = 34;
+const HEAD_H = 38;
 
 type GridRow = { type: "apt"; apt: Apartment } | { type: "overbooking"; ob: Overbooking };
 
@@ -152,28 +152,38 @@ export default function CalendarScreen() {
     return { type: "available" };
   };
 
-  // Scroll so today is the third column on the current month (the start on other months).
-  // The date row is its own strip (so it can stay at the top) and follows the grid sideways:
-  // the grid's scroll position drives the strip's offset on the native side, so the two
-  // move as one, frame by frame, also during momentum and bounce. (Mirroring it with
-  // scrollTo on every scroll event lagged behind and drifted out of line.)
-  // The value is only ever written by the grid's own scroll events (never guessed), and
-  // once the grid comes to rest the JS copy is set to the same position, so a later
-  // re-render can't put the strip back somewhere else.
+  // Layout, built so nothing has to be kept in line by code while you swipe:
+  // - The date row sits inside the same sideways scroll view as the grid, so
+  //   dates and columns move as one piece: they cannot drift apart.
+  // - Unit names sit in the same page scroll as the rows, so names and rows
+  //   move up and down as one piece.
+  // - The only moving part is how far the date row (and the "Apt" corner) is
+  //   pushed down to stay at the top while the page scrolls, like any pinned
+  //   header. If that ever trailed a frame on a fast fling, the dates would
+  //   still sit exactly over their columns.
+  // (Before, the date row was a separate strip that copied the grid's scroll
+  // position, so any delay in the copy showed as dates off their columns.)
   const hScroll = useRef<ScrollView>(null);
-  const [scrollX] = useState(() => new Animated.Value(0));
-  const headX = useMemo(() => Animated.multiply(scrollX, -1), [scrollX]);
-  const [onGridScroll] = useState(() => {
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const [onPageScroll] = useState(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    return Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
+    return Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
       useNativeDriver: true,
-      listener: (e: { nativeEvent: { contentOffset: { x: number } } }) => {
-        const x = e.nativeEvent.contentOffset.x;
+      // At rest, give JS the native position too, so a re-render (new data
+      // arriving) keeps the pinned row where it is.
+      listener: (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+        const y = e.nativeEvent.contentOffset.y;
         if (timer) clearTimeout(timer);
-        timer = setTimeout(() => scrollX.setValue(x), 150);
+        timer = setTimeout(() => scrollY.setValue(y), 100);
       },
     });
   });
+  const [bodyY, setBodyY] = useState(0);
+  const pinMax = Math.max(0, (rows.length - 1) * ROW_H);
+  const pinY = useMemo(
+    () => scrollY.interpolate({ inputRange: [-1, bodyY, bodyY + pinMax + 1], outputRange: [0, 0, pinMax + 1], extrapolate: "clamp" }),
+    [scrollY, bodyY, pinMax],
+  );
   const gridW = days.length * colW;
   const startX = todayScrollX(days, todayStr, colW);
   // Also once the grid has its size (a scroll asked for before that can be dropped), once per month shown.
@@ -343,8 +353,14 @@ export default function CalendarScreen() {
   const edge = { borderLeftWidth: 1, borderRightWidth: 1, borderColor: c.border, backgroundColor: c.card };
 
   return (
-    // Children: 0 header, 1 month bar, 2 date row (stays at the top), 3 grid.
-    <Screen onRefresh={refresh} refreshing={reservationsQ.isRefetching} stickyHeaderIndices={[2]} contentStyle={{ gap: 0 }}>
+    <Animated.ScrollView
+      style={{ flex: 1, backgroundColor: c.background }}
+      contentContainerStyle={{ padding: 14, width: "100%", maxWidth: 900, alignSelf: "center" }}
+      refreshControl={<RefreshControl refreshing={reservationsQ.isRefetching} onRefresh={refresh} tintColor={c.accent} />}
+      keyboardShouldPersistTaps="handled"
+      scrollEventThrottle={16}
+      onScroll={onPageScroll}
+    >
       <View style={{ marginBottom: 16 }}>
       <PageHeader
         title="Calendar"
@@ -387,23 +403,20 @@ export default function CalendarScreen() {
         </View>
       </View>
 
-      {/* Date row: stays at the top while scrolling down, and follows the grid sideways. */}
-      <View style={[edge, { flexDirection: "row", height: 38, borderBottomWidth: 1, overflow: "hidden" }]}>
-        {/* Drawn over the strip (zIndex, solid background), so dates never show under "Apt". */}
-        <View style={{ width: LABEL_W, justifyContent: "center", paddingHorizontal: 8, borderRightWidth: 1, borderRightColor: c.border, backgroundColor: c.card, zIndex: 2 }}>
-          <Text muted size={11} weight="medium">
-            Apt
-          </Text>
-        </View>
-        <View collapsable={false} style={{ flex: 1, overflow: "hidden", zIndex: 1 }}>
-          <DateStrip days={days} colW={colW} todayStr={todayStr} x={headX} />
-        </View>
-      </View>
-
-      <View style={[edge, { borderBottomWidth: 1, borderBottomLeftRadius: 10, borderBottomRightRadius: 10, overflow: "hidden" }]}>
+      <View
+        style={[edge, { borderBottomWidth: 1, borderBottomLeftRadius: 10, borderBottomRightRadius: 10, overflow: "hidden" }]}
+        onLayout={(e) => setBodyY(e.nativeEvent.layout.y)}
+      >
         <View style={{ flexDirection: "row" }}>
-          {/* Unit names, fixed on the left */}
+          {/* Unit names, fixed on the left; the "Apt" corner stays at the top with the dates. */}
           <View style={{ width: LABEL_W, borderRightWidth: 1, borderRightColor: c.border }}>
+            <Animated.View
+              style={{ height: HEAD_H, justifyContent: "center", paddingHorizontal: 8, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.card, zIndex: 10, elevation: 2, transform: [{ translateY: pinY }] }}
+            >
+              <Text muted size={11} weight="medium">
+                Apt
+              </Text>
+            </Animated.View>
             {rows.map((row) => {
               if (row.type === "overbooking") {
                 return (
@@ -443,14 +456,14 @@ export default function CalendarScreen() {
             horizontal
             ref={hScroll}
             showsHorizontalScrollIndicator={false}
-            scrollEventThrottle={16}
-            onScroll={onGridScroll}
             onLayout={scrollToStart}
             // Android: let the sideways swipe keep the gesture instead of the page scrolling.
             nestedScrollEnabled
           >
             {/* Fixed width, so the grid can already be scrolled to today before the units have loaded. */}
             <View style={{ width: gridW }}>
+              {/* The dates: part of the grid, so always exactly over their columns. */}
+              <DateStrip days={days} colW={colW} todayStr={todayStr} y={pinY} />
               {rows.map((row) => {
                 if (row.type === "overbooking") return <OverbookingRow key={`ob-${row.ob.key}`} ob={row.ob} days={days} colW={colW} onPress={() => setOverbooking(row.ob)} />;
                 const apt = row.apt;
@@ -699,18 +712,17 @@ export default function CalendarScreen() {
           </>
         )}
       </Sheet>
-    </Screen>
+    </Animated.ScrollView>
   );
 }
 
-/**
- * The row of dates. Memoised: it re-renders only when the month or the column
- * size changes, so loading data never re-sends its position while the grid moves it.
- */
-const DateStrip = React.memo(function DateStrip({ days, colW, todayStr, x }: { days: CalendarDay[]; colW: number; todayStr: string; x: Animated.AnimatedInterpolation<number> | Animated.AnimatedMultiplication<number> }) {
+/** The row of dates at the top of the grid, pushed down by `y` to stay in view while the page scrolls. */
+const DateStrip = React.memo(function DateStrip({ days, colW, todayStr, y }: { days: CalendarDay[]; colW: number; todayStr: string; y: Animated.AnimatedInterpolation<number> }) {
   const c = useColors();
   return (
-    <Animated.View style={{ flexDirection: "row", width: days.length * colW, height: "100%", transform: [{ translateX: x }] }}>
+    <Animated.View
+      style={{ flexDirection: "row", height: HEAD_H, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.card, zIndex: 10, elevation: 2, transform: [{ translateY: y }] }}
+    >
       {days.map((d) => {
         const isToday = d.ds === todayStr;
         const weekend = d.dow === 0 || d.dow === 6;

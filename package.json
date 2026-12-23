@@ -54,6 +54,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "test": "vitest run",
+    "check:calendar": "node tests/browser/check-calendar.mjs",
     "test:web-refresh": "node tests/web/refresh.mjs ../rent-halo-system"
   },
   "private": true
