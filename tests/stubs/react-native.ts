@@ -88,6 +88,13 @@ export const Appearance = { getColorScheme: () => (globalThis as any).__scheme ?
 class AnimatedValue {
   constructor(public v: number) {}
   setValue(v: number) { this.v = v; }
+  /** Clamped linear interpolation, as the native side computes it. */
+  interpolate({ inputRange, outputRange }: { inputRange: number[]; outputRange: number[] }) {
+    let i = 1;
+    while (i < inputRange.length - 1 && this.v > inputRange[i]) i++;
+    const t = Math.min(1, Math.max(0, (this.v - inputRange[i - 1]) / (inputRange[i] - inputRange[i - 1] || 1)));
+    return new AnimatedValue(outputRange[i - 1] + t * (outputRange[i] - outputRange[i - 1]));
+  }
 }
 export const Animated = {
   Value: AnimatedValue,

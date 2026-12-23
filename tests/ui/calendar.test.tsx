@@ -82,8 +82,24 @@ describe("Calendar", () => {
     expect(ti).toBeGreaterThanOrEqual(2);
     expect(cols.length - ti).toBeGreaterThanOrEqual(12);
     expect(todayScrollX(cols, todayStr, 10)).toBe((ti - 2) * 10);
-    // The date row is pinned at the top of the page.
-    expect(r.root.findAll((x) => (x.type as unknown) === "ScrollView" && Array.isArray(x.props.stickyHeaderIndices))[0]?.props.stickyHeaderIndices).toEqual([2]);
+    // The dates can never slide out of line with the grid: they live in the same
+    // (only) sideways scroll view as the rows, with cells of the same widths, and
+    // are only ever moved up/down (to stay at the top of the page).
+    const sideways = r.root.findAll((x) => (x.type as unknown) === "ScrollView" && x.props.horizontal);
+    expect(sideways).toHaveLength(1);
+    expect(sideways[0].props.onScroll).toBeUndefined();
+    const hostOf = (n: any): any => (typeof n.type === "string" ? n : hostOf(n.children[0]));
+    const content = hostOf(sideways[0].children[0]);
+    const strip = sideways[0].findAll((x) => (x.type as unknown) === "Animated.View")[0];
+    expect(strip.props.style.transform).toHaveLength(1);
+    expect(Object.keys(strip.props.style.transform[0])).toEqual(["translateY"]);
+    const cellW = (n: any) => n.children.map((k: any) => hostOf(k).props.style.width);
+    const dateW = cellW(strip);
+    expect(dateW).toHaveLength(cols.length);
+    expect(content.props.style.width).toBeCloseTo(dateW.reduce((a: number, b: number) => a + b, 0));
+    const aptRows = sideways[0].findAll((x) => (x.type as unknown) === "View" && x.props.style?.height === 34 && x.props.style?.flexDirection === "row" && x.props.style?.position !== "absolute" && x.children.length >= cols.length);
+    expect(aptRows.length).toBeGreaterThan(0);
+    for (const row of aptRows) expect(cellW(row).slice(0, cols.length)).toEqual(dateW);
     const admin = c.role !== "owner";
     const all = admin ? buildOverbookings(c.intake as any, MAPPINGS, APARTMENTS, c.reservations) : [];
     const shown = all.filter((o) => !(o.checkOut <= start || o.checkIn > end));
